@@ -10,11 +10,10 @@
 import gc
 import os
 import re
-import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QProcess, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -553,14 +552,14 @@ class MainWindow(QMainWindow):
 
         else:
 
-            # 复制 / 移动成功后，额外提供「打开该文件夹」选项
+            # 复制 / 移动成功后，额外提供「打开文件夹」选项
             box = QMessageBox(self)
             box.setWindowTitle(title)
             box.setIcon(QMessageBox.Icon.Information)
             box.setText(message)
 
             open_button = box.addButton(
-                "打开该文件夹", QMessageBox.ButtonRole.ActionRole
+                "打开文件夹", QMessageBox.ButtonRole.ActionRole
             )
             ok_button = box.addButton(
                 "确定", QMessageBox.ButtonRole.AcceptRole
@@ -571,11 +570,11 @@ class MainWindow(QMainWindow):
 
             open_requested = box.clickedButton() is open_button
 
-        self.statusBar().showMessage(status)
-
-        # 在新的 Explorer 窗口中打开目标文件夹
+        # 先启动文件夹窗口，避免后续整理工作 / 重新扫描目录拖慢它的出现
         if open_requested:
             self._open_folder(open_folder)
+
+        self.statusBar().showMessage(status)
 
         # 成功后取消所有勾选并清空输入框
         if success:
@@ -584,8 +583,15 @@ class MainWindow(QMainWindow):
             self.name_edit.clear()
             self.view.viewport().update()
 
-        # 移动成功后刷新列表（源文件已不在原文件夹）
+        # 移动成功后刷新列表（源文件已不在原文件夹）。
+        # 推迟到下一轮事件循环，避免 stop() 等待线程结束等耗时操作
+        # 抢占资源管理器窗口的启动与绘制。
         if reload and self.folder is not None:
+            QTimer.singleShot(0, self._reload_folder)
+
+    def _reload_folder(self):
+
+        if self.folder is not None:
             self.load_folder(self.folder)
 
     def _open_folder(self, folder):
@@ -599,7 +605,13 @@ class MainWindow(QMainWindow):
 
         try:
             if os.name == "nt":
-                subprocess.Popen(["explorer", str(path)])
+                # 使用 Qt 的分离启动：不等待、不继承本进程的标准句柄，
+                # 比 subprocess 在窗口模式下启动更快也更稳定。
+                # PySide6 返回 (是否启动, 进程号)，其余绑定可能只返回 bool。
+                result = QProcess.startDetached("explorer.exe", [str(path)])
+                started = result[0] if isinstance(result, tuple) else result
+                if not started:
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
             else:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
         except Exception as e:
