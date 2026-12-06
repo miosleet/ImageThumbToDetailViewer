@@ -21,6 +21,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import settings
+
 
 class ExportDialogBase(QDialog):
 
@@ -57,7 +59,12 @@ class ExportDialogBase(QDialog):
         row.setSpacing(16)
         self.jpg_radio = QRadioButton("jpg")
         self.png_radio = QRadioButton("png")
-        self.jpg_radio.setChecked(True)   # 默认 jpg
+
+        # 默认格式取上次导出时使用的格式
+        if str(settings.get("export_format")).lower() == "png":
+            self.png_radio.setChecked(True)
+        else:
+            self.jpg_radio.setChecked(True)
 
         self.format_group = QButtonGroup(self)
         self.format_group.addButton(self.jpg_radio)
@@ -81,6 +88,7 @@ class ExportDialogBase(QDialog):
         self.size_edit = QLineEdit()
         self.size_edit.setPlaceholderText("留空则按最高品质导出")
         self.size_edit.setFixedWidth(160)
+        self.size_edit.setText(str(settings.get("export_max_bytes_mb") or ""))
         row.addWidget(self.size_edit)
         row.addWidget(QLabel("MB"))
         row.addStretch(1)
@@ -91,6 +99,14 @@ class ExportDialogBase(QDialog):
         ))
 
         return box
+
+    def _remember_export_defaults(self):
+        """记住本次使用的格式与体积上限（调用方负责 save）。"""
+
+        settings.set(
+            "export_format", "png" if self.png_radio.isChecked() else "jpg"
+        )
+        settings.set("export_max_bytes_mb", self.size_edit.text().strip())
 
     def current_ext(self):
         """返回当前目标格式对应的文件后缀。"""

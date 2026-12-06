@@ -12,7 +12,10 @@ Built with **PySide6**.
 - **Open Folder (打开文件夹)**: lists every supported image in the folder (current folder only, no recursion into subfolders), sorted by file name.
 - **Thumbnail grid**: shows thumbnails as a grid. Virtualized rendering that only draws the visible tiles; images are loaded on demand in a background thread, so large folders won't freeze the UI.
 - **Zoom (Ctrl + wheel)**: steps through zoom levels, from a dense grid of about 10 columns up to single-image magnification (up to about 4x), and keeps the image under the cursor in the same spot after zooming.
-- **Full-quality single image**: in 1-image-per-row mode (including magnification) images are re-decoded at full resolution in the background and swapped in, keeping the large view sharp; grid previews are downscaled to a 1280 px long edge to reduce memory use.
+- **Multi-threaded loading**: grid previews are downscaled to a 1280 px long edge and decoded in parallel by 4 threads by default; full-quality decoding in single-image mode uses 2 threads (higher memory use).
+- **Thumbnail cache**: 80 thumbnails are kept in memory by default; beyond that the ones farthest from the visible area are dropped. The count is configurable in Settings.
+- **Load all thumbnails**: when enabled in Settings, opening a folder loads every thumbnail and keeps them in memory (no visible-range eviction), useful for small folders or to avoid re-decoding while scrolling.
+- **Full-quality single image**: in 1-image-per-row mode (including magnification) images are re-decoded at full resolution in the background and swapped in, keeping the large view sharp.
 
 ### Selecting
 - **Click** anywhere on a tile: check / uncheck.
@@ -73,6 +76,14 @@ Built with **PySide6**.
 - Python 3.10+ to run from source
 - Packages: `PySide6`, `Pillow`, `rawpy`
 
+## User Configuration
+
+Config file: `%LOCALAPPDATA%\MioSleet\ImageThumbToDetailViewer\config.json` (macOS / Linux use the platform's standard config directory).
+
+Stores: preview long-edge limit and thread counts, thumbnail cache size, the "Load all thumbnails" checkbox state, robocopy threads and batch size, the last opened folder, Image Adjust Export defaults (format / size limit / long edge), and the main window size and position. Delete the file to restore defaults.
+
+The **Settings** button at the right of the toolbar edits these tunables (preview resolution and thread counts, thumbnail cache size, robocopy threads and batch size, export defaults). Saving writes the config file immediately and takes effect right away; **Restore Defaults** only resets the input fields and still requires Save.
+
 ---
 
 ## Running
@@ -80,11 +91,11 @@ Built with **PySide6**.
 ### From source
 ```bash
 pip install PySide6 Pillow rawpy
-python MainCode/ImageThumbToDetailViewer_v3.2.py
+python MainCode/ImageThumbToDetailViewer_v3.3.py
 ```
 
 ### Prebuilt single-file exe
-Double-click `dist/ImageThumbToDetailViewer_v3.2.exe`. It is built in windowed mode and **shows no console window**.
+Double-click `dist/ImageThumbToDetailViewer_v3.3.exe`. It is built in windowed mode and **shows no console window**.
 
 ---
 

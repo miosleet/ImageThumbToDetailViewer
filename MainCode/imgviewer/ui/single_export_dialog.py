@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import settings
 from ..image_export import unique_stem
 from ..theme import set_button_role
 from .export_dialog_base import ExportDialogBase
@@ -482,6 +483,10 @@ class SingleExportDialog(ExportDialogBase):
         options["output_stem"] = stem
         options["image"] = image
         options["slices"] = (x_count, x_gap, y_count, y_gap)
+
+        # 记住本次使用的格式与体积上限，供下次打开弹窗时预填
+        self._remember_export_defaults()
+        settings.save()
 
         self.options = options
         super().accept()

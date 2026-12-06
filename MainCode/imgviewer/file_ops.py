@@ -14,6 +14,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import settings
+
 
 FO_DELETE = 0x0003
 
@@ -21,10 +23,6 @@ FOF_SILENT = 0x0004
 FOF_NOCONFIRMATION = 0x0010
 FOF_ALLOWUNDO = 0x0040          # 删除时送入回收站
 FOF_NOERRORUI = 0x0400
-
-# robocopy 单次调用的线程数与文件数
-ROBOCOPY_THREADS = 16
-ROBOCOPY_CHUNK = 50
 
 try:
     from ctypes import wintypes as _wt
@@ -76,6 +74,17 @@ def _decode_line(raw):
     return raw.decode("utf-8", "replace")
 
 
+def _as_int(value, default):
+    """配置项可能是字符串，转成正整数并回退默认值。"""
+
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+
+    return number if number > 0 else default
+
+
 def robocopy_files(source_dir, target_dir, names, move, on_file=None):
     """
     用 robocopy 多线程复制 / 移动一批文件。
@@ -96,16 +105,19 @@ def robocopy_files(source_dir, target_dir, names, move, on_file=None):
     counted = set()
     code = 0
 
-    for start in range(0, len(names), ROBOCOPY_CHUNK):
+    threads = _as_int(settings.get("robocopy_threads"), 16)
+    chunk_size = _as_int(settings.get("robocopy_chunk"), 50)
 
-        chunk = names[start:start + ROBOCOPY_CHUNK]
+    for start in range(0, len(names), chunk_size):
+
+        chunk = names[start:start + chunk_size]
 
         command = [
             executable,
             str(source_dir),
             str(target_dir),
             *chunk,
-            f"/MT:{ROBOCOPY_THREADS}",
+            f"/MT:{threads}",
             "/XC", "/XN", "/XO",      # 目标中已存在的文件一律不处理
             "/NDL",                   # 不列出目录
             "/NJH", "/NJS",           # 不打印作业头与汇总

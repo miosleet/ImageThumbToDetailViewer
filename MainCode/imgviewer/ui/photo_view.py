@@ -13,8 +13,20 @@ from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractScrollArea
 
+from .. import settings
 from ..constants import COLOR_ACCENT, VIEW_BG
 from ..image_io import draw_image_centered
+
+
+def _as_int(value, default):
+    """配置项可能是字符串，转成正整数并回退默认值。"""
+
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+
+    return number if number > 0 else default
 
 
 class PhotoView(QAbstractScrollArea):
@@ -46,7 +58,8 @@ class PhotoView(QAbstractScrollArea):
         self.hq_failed = set()     # 完整画质读取失败
         self.zoom_index = 0
         self.min_columns = 10
-        self.max_cache = 80
+        self.max_cache = _as_int(settings.get("preview_cache_size"), 80)
+        self.load_all = bool(settings.get("load_all_thumbnails"))
         self.last_clicked_index = None
         self._last_visible = (-1, -1)
 
@@ -134,7 +147,22 @@ class PhotoView(QAbstractScrollArea):
         self.viewport().update()
 
     def set_image(self, index, image):
-        self._store_cached(self.images, index, image, self.max_cache)
+        # 勾选「全部加载」时不淘汰，保留当前文件夹的全部缩略图
+        limit = max(1, len(self.paths)) if self.load_all else self.max_cache
+        self._store_cached(self.images, index, image, limit)
+
+    def trim_cache(self):
+        """按缓存上限淘汰离可视中心最远的缩略图。"""
+
+        limit = max(1, len(self.paths)) if self.load_all else self.max_cache
+        lo, hi = self.visible_range()
+        center = (lo + hi) // 2 if lo <= hi else 0
+
+        while len(self.images) > limit:
+            farthest = max(self.images, key=lambda i: abs(i - center))
+            self.images.pop(farthest, None)
+
+        self.viewport().update()
 
     def set_error(self, index, error):
         self.errors[index] = error

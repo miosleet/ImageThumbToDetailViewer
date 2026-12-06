@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 
 """
-选片助手工作台（ImageThumbToDetailViewer v3.2）
+选片助手工作台（ImageThumbToDetailViewer v3.3）
 
 Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International
 Public License (CC BY-NC-SA 4.0)
@@ -25,7 +25,7 @@ Copyright (c) 2026 MioSleet(澪霰)
     3FR/ERF/KDC/MRW/RAW/RWL/X3F/IIQ/MOS/MEF/ARI
 
 运行：
-    python ImageThumbToDetailViewer_v3.2.py
+    python ImageThumbToDetailViewer_v3.3.py
 
 代码结构（imgviewer 包）：
     constants        全局常量
@@ -50,7 +50,12 @@ from imgviewer.ui.main_window import MainWindow
 def main():
 
     app = QApplication(sys.argv)
-    app.setApplicationName("选片助手工作台")
+
+    # 组织名与程序名决定配置目录，使用英文保持路径稳定；
+    # 界面显示名仍为中文。
+    app.setOrganizationName("MioSleet")
+    app.setApplicationName("ImageThumbToDetailViewer")
+    app.setApplicationDisplayName("选片助手工作台")
 
     # 统一使用 Fusion 风格 + 深色调色板 + 自绘样式表，
     # 让按钮、输入框、弹窗等都呈现一致的现代深色外观。

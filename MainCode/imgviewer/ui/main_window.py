@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import settings
 from ..constants import is_image_file
 from ..image_io import load_image
 from ..services import export_service, stitch_service, transfer_service
@@ -40,7 +41,17 @@ from ..services.transfer_workers import TransferThread
 from ..theme import set_button_role
 from .batch_export_dialog import BatchExportDialog
 from .photo_view import PhotoView
+from .settings_dialog import SettingsDialog
 from .single_export_dialog import SingleExportDialog
+
+
+def _as_int(value, default):
+    """配置项可能是字符串，转成整数并回退默认值。"""
+
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 class MainWindow(QMainWindow):
@@ -50,7 +61,18 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle("选片助手工作台")
-        self.resize(1440, 920)
+
+        # 恢复上次的窗口大小与位置
+        self.resize(
+            _as_int(settings.get("window_width"), 1440),
+            _as_int(settings.get("window_height"), 920),
+        )
+
+        window_x = settings.get("window_x")
+        window_y = settings.get("window_y")
+
+        if isinstance(window_x, int) and isinstance(window_y, int):
+            self.move(window_x, window_y)
 
         self.folder = None
 
@@ -137,6 +159,10 @@ class MainWindow(QMainWindow):
 
         second.addStretch(1)
 
+        self.settings_button = QPushButton("参数设置")
+        self.settings_button.clicked.connect(self.open_settings)
+        second.addWidget(self.settings_button)
+
         panel_layout.addLayout(second)
 
         layout.addWidget(panel)
@@ -202,7 +228,13 @@ class MainWindow(QMainWindow):
 
     def open_folder(self):
 
-        start = self.folder if self.folder is not None else Path.home()
+        start = self.folder
+
+        if start is None:
+            # 首次打开时回到上次使用的文件夹
+            last = settings.get("last_folder")
+            start = Path(last) if last and Path(last).is_dir() else Path.home()
+
         folder = QFileDialog.getExistingDirectory(
             self, "选择图片文件夹", str(start)
         )
@@ -222,6 +254,10 @@ class MainWindow(QMainWindow):
         self.folder = folder
         self.path_label.setText(str(folder))
         self.path_label.setToolTip(str(folder))
+
+        # 记住最近打开的文件夹
+        settings.set("last_folder", str(folder))
+        settings.save()
         self.view.set_files([str(p) for p in files])
         self.name_edit.clear()
 
@@ -237,8 +273,14 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("该文件夹中没有支持的图片")
             return
 
-        self.statusBar().showMessage(f"共 {len(files)} 张图片，正在按需读取")
-        self.loaders.load_visible(*self.view.visible_range())
+        if self.view.load_all:
+            self.statusBar().showMessage(
+                f"共 {len(files)} 张图片，正在加载全部缩略图"
+            )
+            self.loaders.load_all()
+        else:
+            self.statusBar().showMessage(f"共 {len(files)} 张图片，正在按需读取")
+            self.loaders.load_visible(*self.view.visible_range())
 
     # --------------------------------------------------------
     # 勾选 / 匹配
@@ -824,6 +866,32 @@ class MainWindow(QMainWindow):
         self._transfer_to_folder(move=True)
 
     # --------------------------------------------------------
+    # 参数设置
+    # --------------------------------------------------------
+
+    def open_settings(self):
+        """打开参数设置窗口，保存后立即生效。"""
+
+        dialog = SettingsDialog(self)
+
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+
+            # 缓存数量与「全部加载」开关可能变化，立即生效
+            self.view.max_cache = _as_int(
+                settings.get("preview_cache_size"), 80
+            )
+            self.view.load_all = bool(settings.get("load_all_thumbnails"))
+
+            if self.view.load_all:
+                # 立即补齐当前文件夹中尚未加载的缩略图
+                self.loaders.load_all()
+
+            # 关闭「全部加载」或调小上限时回收多余缓存
+            self.view.trim_cache()
+
+            self.statusBar().showMessage("参数已保存")
+
+    # --------------------------------------------------------
     # 关闭
     # --------------------------------------------------------
 
@@ -842,4 +910,13 @@ class MainWindow(QMainWindow):
             self._transfer_thread = None
 
         self.loaders.stop()
+
+        # 记住窗口大小与位置（最大化时使用还原后的几何尺寸）
+        geometry = self.normalGeometry()
+        settings.set("window_width", geometry.width())
+        settings.set("window_height", geometry.height())
+        settings.set("window_x", geometry.x())
+        settings.set("window_y", geometry.y())
+        settings.save()
+
         event.accept()

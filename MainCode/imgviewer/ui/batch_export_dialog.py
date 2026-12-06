@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from .. import settings
 from ..theme import set_button_role
 from .export_dialog_base import ExportDialogBase
 
@@ -87,6 +88,7 @@ class BatchExportDialog(ExportDialogBase):
         self.long_edge_edit = QLineEdit()
         self.long_edge_edit.setPlaceholderText("留空则不调整分辨率")
         self.long_edge_edit.setFixedWidth(160)
+        self.long_edge_edit.setText(str(settings.get("export_long_edge") or ""))
         row.addWidget(self.long_edge_edit)
         row.addWidget(QLabel("px"))
         row.addStretch(1)
@@ -163,6 +165,11 @@ class BatchExportDialog(ExportDialogBase):
 
         # 输出文件
         options["output_dir"] = str(self.folder)
+
+        # 记住本次配置，供下次打开弹窗时预填
+        self._remember_export_defaults()
+        settings.set("export_long_edge", text)
+        settings.save()
 
         self.options = options
         super().accept()

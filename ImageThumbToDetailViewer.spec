@@ -6,8 +6,8 @@
     macOS  : python -m PyInstaller --noconfirm --clean ImageThumbToDetailViewer.spec
 
 产物：
-    Windows: dist/ImageThumbToDetailViewer_v3.2.exe（单文件，无控制台窗口）
-    macOS  : dist/ImageThumbToDetailViewer_v3.2.app（应用包，无控制台窗口）
+    Windows: dist/ImageThumbToDetailViewer_v3.3.exe（单文件，无控制台窗口）
+    macOS  : dist/ImageThumbToDetailViewer_v3.3.app（应用包，无控制台窗口）
 """
 
 import sys
@@ -24,7 +24,7 @@ ICON = 'Icon.icns' if sys.platform == 'darwin' else 'Icon.ico'
 
 
 a = Analysis(
-    ['MainCode/ImageThumbToDetailViewer_v3.2.py'],
+    ['MainCode/ImageThumbToDetailViewer_v3.3.py'],
     pathex=['MainCode'],
     binaries=binaries,
     datas=datas,
@@ -44,7 +44,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name='ImageThumbToDetailViewer_v3.2',
+    name='ImageThumbToDetailViewer_v3.3',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -63,7 +63,7 @@ exe = EXE(
 if sys.platform == 'darwin':
     app = BUNDLE(
         exe,
-        name='ImageThumbToDetailViewer_v3.2.app',
+        name='ImageThumbToDetailViewer_v3.3.app',
         icon=ICON,
         bundle_identifier='com.miosleet.imagethumbtodetailviewer',
     )
