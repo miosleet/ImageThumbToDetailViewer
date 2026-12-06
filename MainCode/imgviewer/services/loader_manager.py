@@ -32,13 +32,27 @@ class LoaderManager(QObject):
         self.hq_thread = None
         self.hq_loader = None
 
+        # 暂停后不再启动新的读取（移动文件时避免占用源文件）
+        self._paused = False
+
+    def pause(self):
+        """暂停读取并结束当前线程（移动文件前调用）。"""
+
+        self._paused = True
+        self.stop()
+
+    def resume(self):
+        """恢复读取。"""
+
+        self._paused = False
+
     # --------------------------------------------------------
     # 预览图
     # --------------------------------------------------------
 
     def load_visible(self, lo, hi):
 
-        if not self.view.paths or hi < lo:
+        if self._paused or not self.view.paths or hi < lo:
             return
 
         # 可视区域 + 少量预读
@@ -84,7 +98,7 @@ class LoaderManager(QObject):
     def load_hq(self):
         """单图模式下，为当前可见的 RAW 读取完整画质。"""
 
-        if not self.view.paths or self.view.columns() != 1:
+        if self._paused or not self.view.paths or self.view.columns() != 1:
             return
 
         tile = max(1, self.view.tile_size())

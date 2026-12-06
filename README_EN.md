@@ -23,7 +23,8 @@ Built with **PySide6**.
 
 ### Copy/Move/Delete
 - **Copy to New Filter Folder / Move to New Filter Folder**: create `筛选_XX` next to the current folder, using the smallest unused number. After a move, the thumbnail grid is refreshed.
-- **Copy to Folder (Ctrl + C) / Move to Folder (Ctrl + X)**: copy or move the selected images to any destination folder. Uses the native system copy / move; on a name conflict it pops up the system's own conflict dialog (replace / skip / keep both). If the native call is unavailable, it falls back to a built-in conflict dialog (replace / replace all / skip / skip all).
+- **Copy to Folder (Ctrl + C) / Move to Folder (Ctrl + X)**: copy or move the selected images to any destination folder. On Windows it runs robocopy in multi-threaded mode; other platforms fall back to Python's shutil. A move within the same drive is done by renaming (no data is transferred, so it is instant); a cross-drive move copies with robocopy and then deletes the source. Files whose names already exist in the destination are always skipped — existing files are never overwritten or modified — and the skipped names are listed in the result dialog.
+- Copy / move runs on a background thread, with a live "processed / total" counter at the bottom right.
 - **Move to Recycle Bin (Del/Backspace)**: shows a confirmation dialog first, then sends the files to the recycle bin. After that, the thumbnail grid is refreshed.
 
 ### Export Stitched Thumbnails
@@ -68,7 +69,7 @@ Built with **PySide6**.
 
 ## Requirements
 
-- **Windows** (native copy / move and the recycle bin rely on the Windows shell)
+- **Windows** (copy / move uses the built-in robocopy in multi-threaded mode; the recycle bin relies on the Windows shell. Other platforms fall back to shutil for copy / move, and the recycle bin is unavailable)
 - Python 3.10+ to run from source
 - Packages: `PySide6`, `Pillow`, `rawpy`
 

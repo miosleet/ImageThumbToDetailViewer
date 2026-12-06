@@ -36,6 +36,7 @@ from ..image_io import load_image
 from ..services import export_service, stitch_service, transfer_service
 from ..services.export_workers import BatchExportThread, StitchExportThread
 from ..services.loader_manager import LoaderManager
+from ..services.transfer_workers import TransferThread
 from ..theme import set_button_role
 from .batch_export_dialog import BatchExportDialog
 from .photo_view import PhotoView
@@ -58,6 +59,12 @@ class MainWindow(QMainWindow):
         self._export_verb = ""
         self._export_total = 0
         self._stitch_columns = 1
+
+        # 文件搬运后台线程
+        self._transfer_thread = None
+        self._transfer_verb = ""
+        self._transfer_total = 0
+        self._transfer_move = False
 
         root = QWidget()
         self.setCentralWidget(root)
@@ -204,6 +211,7 @@ class MainWindow(QMainWindow):
 
     def load_folder(self, folder: Path):
 
+        self.loaders.resume()
         self.loaders.stop()
 
         files = sorted(
@@ -312,8 +320,7 @@ class MainWindow(QMainWindow):
         渲染与保存放到后台线程执行，界面保持可交互。
         """
 
-        if self._export_thread is not None:
-            QMessageBox.information(self, "提示", "已有导出任务正在进行，请稍候。")
+        if self._reject_if_busy():
             return
 
         indices = self._require_selection()
@@ -431,8 +438,16 @@ class MainWindow(QMainWindow):
     def _on_export_thread_finished(self):
         self._export_thread = None
 
+    def _reject_if_busy(self):
+        """已有导出或搬运任务时提示并返回 True。"""
+
+        if self._export_thread is not None or self._transfer_thread is not None:
+            QMessageBox.information(self, "提示", "已有任务正在进行，请稍候。")
+            return True
+        return False
+
     def _clear_progress_if_idle(self):
-        if self._export_thread is None:
+        if self._export_thread is None and self._transfer_thread is None:
             self.progress_label.clear()
 
     # --------------------------------------------------------
@@ -447,8 +462,7 @@ class MainWindow(QMainWindow):
         选中多张：弹出批量导出弹窗（按长边像素等比缩放）。
         """
 
-        if self._export_thread is not None:
-            QMessageBox.information(self, "提示", "已有导出任务正在进行，请稍候。")
+        if self._reject_if_busy():
             return
 
         if self.folder is None:
@@ -631,6 +645,9 @@ class MainWindow(QMainWindow):
     def _transfer_to_new_folder(self, move):
         """复制 / 移动到新建的「筛选_xx」文件夹。"""
 
+        if self._reject_if_busy():
+            return
+
         if self.folder is None:
             QMessageBox.warning(self, "提示", "请先打开图片文件夹。")
             return
@@ -639,27 +656,16 @@ class MainWindow(QMainWindow):
         if collected is None:
             return
 
-        indices, sources, verb = collected
+        _, sources, verb = collected
 
-        target, count, failed = transfer_service.transfer_to_new_folder(
-            self.folder, sources, move
-        )
-
-        message = f"已{verb} {count} 个文件到：\n{target}"
-        if failed:
-            message += f"\n\n失败 {len(failed)} 个。"
-
-        self._after_transfer(
-            f"{verb}完成",
-            message,
-            f"{verb}完成：{count} 个文件 -> {target.name}",
-            count > 0,
-            reload=move,
-            open_folder=target if count > 0 else None,
-        )
+        target = transfer_service.next_filter_folder(self.folder)
+        self._start_transfer(sources, target, move, verb)
 
     def _transfer_to_folder(self, move):
-        """复制 / 移动到指定文件夹（优先系统原生操作）。"""
+        """复制 / 移动到指定文件夹。"""
+
+        if self._reject_if_busy():
+            return
 
         collected = self._collect(move)
         if collected is None:
@@ -674,40 +680,96 @@ class MainWindow(QMainWindow):
         if not target:
             return
 
-        outcome = transfer_service.transfer_to_folder(
-            self, sources, target, move
+        self._start_transfer(sources, Path(target), move, verb)
+
+    # --------------------------------------------------------
+    # 搬运线程的状态与回调
+    # --------------------------------------------------------
+
+    def _start_transfer(self, sources, target, move, verb):
+        """启动后台搬运线程，并在右下角显示进度。"""
+
+        # 移动会删除源文件，先暂停读取并结束加载线程，避免文件被占用
+        if move:
+            self.loaders.pause()
+
+        self._transfer_verb = verb
+        self._transfer_total = len(sources)
+        self._transfer_move = move
+
+        worker = TransferThread(sources, target, move, self)
+        worker.progress.connect(self._update_transfer_progress)
+        worker.done.connect(self._on_transfer_finished)
+        worker.failed.connect(self._on_transfer_failed)
+        worker.finished.connect(self._on_transfer_thread_finished)
+        worker.finished.connect(worker.deleteLater)
+
+        self._transfer_thread = worker
+        self.progress_label.setText(f"{verb}中：0 / {len(sources)}")
+        worker.start()
+
+    def _update_transfer_progress(self, current, total):
+        self.progress_label.setText(
+            f"{self._transfer_verb}中：{current} / {total}"
         )
 
-        if not outcome.native:
+    def _on_transfer_finished(self, target, copied, conflicts, failed):
+        """搬运结束：提示成功数、冲突文件与失败文件。"""
 
-            if outcome.count == 0 and outcome.skipped == 0:
-                QMessageBox.warning(self, "提示", f"{verb}未完成。")
-                return
+        verb = self._transfer_verb
 
-            message = f"已{verb} {outcome.count} 个文件到：\n{target}"
-            if outcome.skipped:
-                message += f"\n\n跳过 {outcome.skipped} 个。"
-            if outcome.failed:
-                message += f"\n\n失败 {len(outcome.failed)} 个。"
+        message = f"已{verb} {copied} 个文件到：\n{target}"
 
-            self._after_transfer(
-                f"{verb}完成",
-                message,
-                f"{verb}完成：{outcome.count} 个文件 -> {Path(target).name}",
-                True,
-                reload=move,
-                open_folder=target if outcome.count > 0 else None,
+        if conflicts:
+            message += (
+                f"\n\n以下 {len(conflicts)} 个文件在目标文件夹中已存在，"
+                "已跳过（未修改目标文件）：\n" + self._format_names(conflicts)
             )
-            return
+
+        if failed:
+            message += (
+                f"\n\n以下 {len(failed)} 个文件{verb}失败：\n"
+                + self._format_names([name for name, _ in failed])
+            )
+
+        self.progress_label.setText(
+            f"{verb}完成：{copied} / {self._transfer_total}"
+        )
 
         self._after_transfer(
             f"{verb}完成",
-            f"{verb}操作已完成。\n目标文件夹：\n{target}",
-            f"{verb}完成 -> {target}",
-            True,
-            reload=move,
-            open_folder=target,
+            message,
+            f"{verb}完成：{copied} 个文件 -> {Path(target).name}",
+            copied > 0,
+            reload=self._transfer_move,
+            open_folder=target if copied > 0 else None,
         )
+
+        QTimer.singleShot(8000, self._clear_progress_if_idle)
+
+    @staticmethod
+    def _format_names(names, limit=10):
+        """把文件名列表格式化为提示文本，过多时只显示前若干个。"""
+
+        shown = "\n".join(names[:limit])
+        if len(names) > limit:
+            shown += f"\n… 等共 {len(names)} 个"
+        return shown
+
+    def _on_transfer_failed(self, message):
+
+        # 搬运异常时恢复正常读取
+        self.loaders.resume()
+
+        self.progress_label.setText(f"{self._transfer_verb}失败")
+        QMessageBox.warning(
+            self, "提示", f"{self._transfer_verb}失败：\n{message}"
+        )
+        self.statusBar().showMessage(f"{self._transfer_verb}失败")
+        QTimer.singleShot(8000, self._clear_progress_if_idle)
+
+    def _on_transfer_thread_finished(self):
+        self._transfer_thread = None
 
     def move_to_recycle_bin(self):
         """将选中文件移动到回收站（需确认）。"""
@@ -772,6 +834,12 @@ class MainWindow(QMainWindow):
             self._export_thread.cancel()
             self._export_thread.wait()
             self._export_thread = None
+
+        # 搬运线程同理：让当前 robocopy 调用结束再退出
+        if self._transfer_thread is not None:
+            self._transfer_thread.cancel()
+            self._transfer_thread.wait()
+            self._transfer_thread = None
 
         self.loaders.stop()
         event.accept()

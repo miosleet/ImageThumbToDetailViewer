@@ -3,33 +3,32 @@
 """
 文件搬运。
 
-负责新建「筛选_xx」文件夹、复制 / 移动到指定文件夹（优先系统原生操作）、
-以及移动到回收站。界面确认框由调用方负责。
+负责新建「筛选_xx」文件夹、复制 / 移动到目标文件夹，
+以及移动到回收站。界面确认框与进度显示由调用方负责。
+
+复制 / 移动优先使用 robocopy 多线程执行，非 Windows 平台降级为 shutil。
+目标文件夹中已存在的同名文件一律跳过，不修改、不覆盖。
 """
 
+import os
 import shutil
 from pathlib import Path
 from typing import List, NamedTuple, Tuple
 
-from PySide6.QtWidgets import QMessageBox
-
 from ..file_ops import (
-    FO_COPY,
-    FO_MOVE,
     powershell_recycle,
+    robocopy_files,
+    robocopy_path,
     shell_delete_to_recycle_bin,
-    shell_file_operation,
 )
-from ..theme import set_button_role
 
 
-class TransferOutcome(NamedTuple):
-    """指定文件夹复制 / 移动的结果。"""
+class TransferResult(NamedTuple):
+    """一次复制 / 移动的结果。"""
 
-    native: bool                 # 是否由系统原生操作完成
-    count: int                   # 成功数量
-    skipped: int                 # 因同名跳过数量（仅 Python 方案）
-    failed: List[Tuple[str, str]]  # [(文件名, 错误信息)]
+    copied: int                        # 成功复制 / 移动的文件数
+    conflicts: List[str]               # 目标文件夹中已存在、被跳过的文件名
+    failed: List[Tuple[str, str]]      # [(文件名, 错误信息)]
 
 
 def next_filter_folder(folder):
@@ -41,120 +40,137 @@ def next_filter_folder(folder):
     return folder / f"筛选_{number:02d}"
 
 
-def transfer_to_new_folder(folder, sources, move):
+def transfer_files(sources, target, move, on_progress=None, should_stop=None):
     """
-    复制 / 移动到新建的「筛选_xx」文件夹。
+    把 sources 复制 / 移动到 target。
 
-    返回 (target, count, failed)。
+    - 已存在的同名文件直接跳过，不修改目标文件夹中的文件；
+    - on_progress(已处理, 总数) 回传进度，被跳过的文件也计入已处理；
+    - should_stop() 返回 True 时停止处理后续文件。
+
+    返回 TransferResult。
     """
 
-    target = next_filter_folder(folder)
-    target.mkdir(parents=True, exist_ok=False)
+    target = Path(target)
+    target.mkdir(parents=True, exist_ok=True)
 
-    verb = "移动" if move else "复制"
-    operation = shutil.move if move else shutil.copy2
-    count, failed = 0, []
+    sources = [Path(source) for source in sources]
+    total = len(sources)
+    processed = 0
+
+    # 先挑出与目标文件夹冲突的文件
+    conflicts = []
+    pending = []
 
     for source in sources:
+        if (target / source.name).exists():
+            conflicts.append(source.name)
+        else:
+            pending.append(source)
 
-        source = Path(source)
+    processed += len(conflicts)
+    if conflicts and on_progress is not None:
+        on_progress(processed, total)
 
-        try:
-            operation(str(source), str(target / source.name))
-            count += 1
-            print(f"[{verb}] {count}/{len(sources)}  {source.name}", flush=True)
+    failed_map = {}
+    has_robocopy = robocopy_path() is not None
 
-        except Exception as e:
-            failed.append((source.name, str(e)))
-            print(f"[{verb}失败] {source.name}: {e}", flush=True)
+    if pending and has_robocopy:
 
-    return target, count, failed
+        robocopy_pending = pending
 
+        # 移动且源与目标在同一磁盘卷时，直接重命名即可完成（不搬运数据，瞬间完成）
+        if move:
 
-def transfer_to_folder(parent, sources, target, move):
-    """
-    复制 / 移动到指定文件夹。
+            robocopy_pending = []
 
-    优先使用系统原生操作（自带冲突对话框），
-    失败时退回 Python 方案。
-    """
+            for source in pending:
 
-    native_ok = False
-
-    try:
-        result, aborted = shell_file_operation(
-            FO_MOVE if move else FO_COPY, sources, target
-        )
-        native_ok = result == 0 and not aborted
-    except Exception as e:
-        print(f"[原生文件操作异常] {e}", flush=True)
-
-    if native_ok:
-        return TransferOutcome(True, len(sources), 0, [])
-
-    print("[原生文件操作失败，改用 Python 方案]", flush=True)
-
-    count, skipped, failed = python_transfer(parent, sources, target, move)
-    return TransferOutcome(False, count, skipped, failed)
-
-
-def python_transfer(parent, sources, target, move):
-    """Python 复制 / 移动，遇到同名文件时询问用户。"""
-
-    replace_all = skip_all = False
-    count = skipped = 0
-    failed = []
-
-    for src in sources:
-
-        src_path = Path(src)
-        dst_path = Path(target) / src_path.name
-
-        if dst_path.exists():
-
-            if skip_all:
-                skipped += 1
-                continue
-
-            if not replace_all:
-
-                box = QMessageBox(parent)
-                box.setWindowTitle("文件冲突")
-                box.setIcon(QMessageBox.Icon.Question)
-                box.setText(f"目标文件夹中已存在同名文件：\n{src_path.name}")
-
-                btn_yes = box.addButton("替换", QMessageBox.ButtonRole.YesRole)
-                btn_yes_all = box.addButton("全部替换", QMessageBox.ButtonRole.YesRole)
-                btn_no = box.addButton("跳过", QMessageBox.ButtonRole.NoRole)
-                btn_no_all = box.addButton("全部跳过", QMessageBox.ButtonRole.NoRole)
-
-                set_button_role(btn_yes, "primary")
-
-                box.exec()
-                clicked = box.clickedButton()
-
-                if clicked is btn_yes_all:
-                    replace_all = True
-                elif clicked is btn_no_all:
-                    skip_all = True
-                    skipped += 1
-                    continue
-                elif clicked is btn_no:
-                    skipped += 1
+                if should_stop is not None and should_stop():
+                    robocopy_pending.append(source)
                     continue
 
-        try:
-            if move:
-                shutil.move(str(src_path), str(dst_path))
-            else:
-                shutil.copy2(src_path, dst_path)
-            count += 1
+                same_volume = str(source.drive).lower() == str(target.drive).lower()
 
-        except Exception as e:
-            failed.append((src_path.name, str(e)))
-            print(f"[Python 文件操作失败] {src_path.name}: {e}", flush=True)
+                if same_volume:
+                    try:
+                        os.replace(source, target / source.name)
+                    except OSError:
+                        # 跨卷、文件被占用等情况退回 robocopy
+                        robocopy_pending.append(source)
+                        continue
+                else:
+                    robocopy_pending.append(source)
+                    continue
 
-    return count, skipped, failed
+                processed += 1
+                if on_progress is not None:
+                    on_progress(min(processed, total), total)
+
+        if robocopy_pending:
+
+            # robocopy 一次只能处理同一源目录下的文件，按目录分组
+            groups = {}
+            for source in robocopy_pending:
+                groups.setdefault(source.parent, []).append(source)
+
+            for source_dir, items in groups.items():
+
+                if should_stop is not None and should_stop():
+                    break
+
+                def bump(count):
+                    nonlocal processed
+                    processed += count
+                    if on_progress is not None:
+                        on_progress(min(processed, total), total)
+
+                code = robocopy_files(
+                    source_dir, target, [item.name for item in items], move, bump
+                )
+
+                if code >= 8:
+                    for item in items:
+                        failed_map[item.name] = f"robocopy 返回码 {code}"
+
+    elif pending:
+
+        # 非 Windows：降级为 Python 标准库方案
+        for source in pending:
+
+            if should_stop is not None and should_stop():
+                break
+
+            try:
+                if move:
+                    shutil.move(str(source), str(target / source.name))
+                else:
+                    shutil.copy2(source, target / source.name)
+            except Exception as e:
+                failed_map[source.name] = str(e)
+                print(f"[搬运失败] {source.name}: {e}", flush=True)
+
+            processed += 1
+            if on_progress is not None:
+                on_progress(min(processed, total), total)
+
+    # 以文件是否真的出现在目标文件夹为准，统计最终结果
+    copied = 0
+    for source in pending:
+        if (target / source.name).exists():
+            copied += 1
+        elif source.name not in failed_map:
+            failed_map[source.name] = "未完成"
+
+    if on_progress is not None and processed < total:
+        on_progress(processed, total)
+
+    print(
+        f"[搬运] 成功 {copied}，冲突 {len(conflicts)}，失败 {len(failed_map)}",
+        flush=True,
+    )
+
+    return TransferResult(copied, conflicts, list(failed_map.items()))
 
 
 def recycle_files(sources):
