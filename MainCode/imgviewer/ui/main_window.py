@@ -600,7 +600,8 @@ class MainWindow(QMainWindow):
     def _after_transfer(self, title, message, status, success, reload=False,
                         open_folder=None):
 
-        open_requested = False
+        open_explorer = False
+        open_in_app = False
 
         if open_folder is None:
 
@@ -608,26 +609,37 @@ class MainWindow(QMainWindow):
 
         else:
 
-            # 复制 / 移动成功后，额外提供「打开文件夹」选项
+            # 复制 / 移动成功后，额外提供打开目标文件夹的选项
             box = QMessageBox(self)
             box.setWindowTitle(title)
             box.setIcon(QMessageBox.Icon.Information)
             box.setText(message)
 
-            open_button = box.addButton(
-                "打开文件夹", QMessageBox.ButtonRole.ActionRole
+            explorer_button = box.addButton(
+                "在文件管理器中打开文件夹", QMessageBox.ButtonRole.ActionRole
+            )
+            app_button = box.addButton(
+                "在选片助手中打开文件夹", QMessageBox.ButtonRole.ActionRole
             )
             ok_button = box.addButton(
                 "确定", QMessageBox.ButtonRole.AcceptRole
             )
-            set_button_role(open_button, "primary")
+            set_button_role(ok_button, "primary")
             box.setDefaultButton(ok_button)
             box.exec()
 
-            open_requested = box.clickedButton() is open_button
+            clicked = box.clickedButton()
+            open_explorer = clicked is explorer_button
+            open_in_app = clicked is app_button
+
+        # 在选片助手中打开：直接切换到目标文件夹，不再刷新原来的文件夹
+        if open_in_app:
+            self.load_folder(Path(open_folder))
+            self.statusBar().showMessage(status)
+            return
 
         # 先启动文件夹窗口，避免后续整理工作 / 重新扫描目录拖慢它的出现
-        if open_requested:
+        if open_explorer:
             self._open_folder(open_folder)
 
         self.statusBar().showMessage(status)

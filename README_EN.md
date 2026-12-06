@@ -28,6 +28,7 @@ Built with **PySide6**.
 - **Copy to New Filter Folder / Move to New Filter Folder**: create `筛选_XX` next to the current folder, using the smallest unused number. After a move, the thumbnail grid is refreshed.
 - **Copy to Folder (Ctrl + C) / Move to Folder (Ctrl + X)**: copy or move the selected images to any destination folder. On Windows it runs robocopy in multi-threaded mode; other platforms fall back to Python's shutil. A move within the same drive is done by renaming (no data is transferred, so it is instant); a cross-drive move copies with robocopy and then deletes the source. Files whose names already exist in the destination are always skipped — existing files are never overwritten or modified — and the skipped names are listed in the result dialog.
 - Copy / move runs on a background thread, with a live "processed / total" counter at the bottom right.
+- The completion dialog can open the destination "in the file manager", or "in the viewer" to switch the workbench to that folder.
 - **Move to Recycle Bin (Del/Backspace)**: shows a confirmation dialog first, then sends the files to the recycle bin. After that, the thumbnail grid is refreshed.
 
 ### Export Stitched Thumbnails
